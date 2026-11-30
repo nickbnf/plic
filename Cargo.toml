@@ -4,6 +4,5 @@ version = "0.1.0"
 authors = ["Nicolas Bonnefon <nicolas@bonnefon.org>"]
 
 [dependencies]
-rustyline = "1.0.0"
-matches = ">=0.1.2"
-clap = "2"
+rustyline = ">=19.0.0"
+clap = { version = ">=4.6.0", features = ["derive"] }

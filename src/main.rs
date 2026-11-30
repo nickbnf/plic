@@ -1,47 +1,57 @@
-#[macro_use] extern crate matches;
-
-extern crate rustyline;
 extern crate clap;
+extern crate rustyline;
 
-use clap::App;
+use clap::Parser;
 
-mod lexer;
 mod eval;
+mod lexer;
+
+#[derive(Parser, Debug)]
+#[command(version, about = "A tiny LISP interpreter.", long_about = None)]
+struct Args {
+    /// Filename of the program to evaluate
+    filename: Option<String>,
+
+    /// Evaluate this expression
+    #[arg(short, long)]
+    eval: Option<String>,
+
+    /// Verbosity level
+    #[arg(short, long, action = clap::ArgAction::Count)]
+    verbose: u8,
+}
 
 fn main() {
-    let matches = App::new("plic")
-        .version("0.1.0")
-        .author("Nicolas Bonnefon <nicolas@bonnefon.org>")
-        .about("A tiny LISP interpreter.")
-        .args_from_usage(
-            "-e, --eval=[EXPRESSION] 'Evaluate the passed expression'
-             -v...                   'Sets the level of verbosity'
-             [INPUT]                 'Evaluate the content of this file'")
-        .get_matches();
+    let args = Args::parse();
 
-    if let Some( eval ) = matches.value_of("eval") {
-        println!("Using expression: {}", eval);
-        match eval::evaluate_line( eval.to_string() ) {
+    match args.verbose {
+        0 => println!("Debug mode is off"),
+        1 => println!("Debug mode is kind of on"),
+        2 => println!("Debug mode is on"),
+        _ => println!("Don't be crazy"),
+    }
+
+    if let Some(eval) = args.eval.as_deref() {
+        println!("Using expression: {eval}");
+        match eval::evaluate_line(eval.to_string()) {
             Ok(n) => println!("{}", n),
             Err(e) => println!("Error: {}", e),
         }
-    }
-    else if let Some( file ) = matches.value_of("INPUT") {
-        println!("Using input file: {}", matches.value_of("INPUT").unwrap());
-    }
-    else {
-        repl();
+    } else if let Some(filename) = args.filename.as_deref() {
+        println!("Value for name: {filename}");
+    } else {
+        if let Err(err) = repl() {
+            eprintln!("REPL error: {err}");
+            std::process::exit(1);
+        }
     }
 }
 
-fn repl() {
-    let mut rl = rustyline::Editor::<()>::new();
+fn repl() -> rustyline::Result<()> {
+    let mut rl = rustyline::DefaultEditor::new()?;
     loop {
-        let readline = rl.readline(">> ");
-        let result = match readline {
-            Ok(line) => eval::evaluate_line( line ),
-            Err(_)   => return(),
-        };
+        let readline = rl.readline(">> ")?;
+        let result = eval::evaluate_line(readline);
         match result {
             Ok(n) => println!("Result: {}", n),
             Err(e) => println!("Error: {}", e),
