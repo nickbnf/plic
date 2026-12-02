@@ -39,10 +39,10 @@ impl<'a> Iterator for CodeTokens<'a> {
                 '*' => Some(Token::Multiply),
                 '/' => Some(Token::Divide),
                 'λ' => Some(Token::Lambda),
-                n @ '0'...'9' => {
+                n @ '0'..='9' => {
                     let mut s = String::new();
                     s.push(n);
-                    while let Some(&'0'...'9') = self.iter.peek() {
+                    while let Some(&('0'..='9')) = self.iter.peek() {
                         s.push(self.iter.next().unwrap());
                     }
                     let res = usize::from_str_radix(&s, 10);
@@ -51,12 +51,12 @@ impl<'a> Iterator for CodeTokens<'a> {
                         _ => panic!(),
                     }
                 }
-                c @ 'A'...'Z' | c @ 'a'...'z' | c @ '_' => {
+                c @ 'A'..='Z' | c @ 'a'..='z' | c @ '_' => {
                     let mut s = String::new();
                     s.push(c);
                     loop {
                         match self.iter.peek() {
-                            Some(&'A'...'Z') | Some(&'a'...'z') | Some(&'_') => {
+                            Some(&('A'..='Z')) | Some(&('a'..='z')) | Some(&'_') => {
                                 s.push(self.iter.next().unwrap())
                             }
                             _ => break,

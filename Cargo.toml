@@ -2,6 +2,7 @@
 name = "plic"
 version = "0.1.0"
 authors = ["Nicolas Bonnefon <nicolas@bonnefon.org>"]
+edition = "2024"
 
 [dependencies]
 rustyline = ">=19.0.0"

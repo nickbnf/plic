@@ -1,9 +1,9 @@
 /// Implements our evaluator!
 mod builtins;
 
-use lexer;
+use crate::lexer;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::fmt;
 
 type HeapIndex = usize;
@@ -15,7 +15,7 @@ pub enum PlicType {
     Integer(usize),
     /// Primitive (built-in) operation (atom)
     Operation {
-        function: fn(operands: Vec<PlicType>) -> Result<PlicType, EvalError>,
+        function: fn(operands: VecDeque<PlicType>) -> Result<PlicType, EvalError>,
     },
     /// A symbol (atom)
     Symbol(String),
@@ -44,11 +44,14 @@ impl fmt::Display for PlicType {
 }
 
 /// An error returned by the evaluator
+#[derive(Debug)]
 pub enum EvalError {
     /// The evaluator has encountered a closing parenthesis, not an error per se.
     Close,
     /// The operation in a combination cannot be applied.
     NonApplicable,
+    /// Non-expected token
+    Unexpected,
     /// Other error.
     Other,
 }
@@ -57,11 +60,14 @@ impl fmt::Display for EvalError {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         match self {
             &EvalError::NonApplicable => write!(f, "Operation not applicable"),
+            &EvalError::Unexpected => write!(f, "Unexpected token"),
             &EvalError::Other => write!(f, "Error"),
             _ => write!(f, "Unknown"),
         }
     }
 }
+
+impl std::error::Error for EvalError {}
 
 /// An environment, a list of binding to their values
 ///
@@ -89,14 +95,15 @@ pub fn evaluate_line(line: String) -> Result<String, String> {
     }
 }
 
-fn apply(operation: PlicType, operands: Vec<PlicType>) -> Result<PlicType, EvalError> {
+fn apply(operation: PlicType, operands: VecDeque<PlicType>) -> Result<PlicType, EvalError> {
     match operation {
         PlicType::Operation { function } => function(operands),
         _ => Err(EvalError::NonApplicable),
     }
 }
 
-fn copy_expression<T>(mut tokens: &mut T, copy: String) -> Result<String, EvalError>
+/// Parse and rewrite an expression
+fn copy_expression<T>(tokens: &mut T, copy: String) -> Result<String, EvalError>
 where
     T: Iterator<Item = lexer::Token>,
 {
@@ -125,6 +132,7 @@ where
     }
 }
 
+/// Read a stream of tokens and evaluate the expression
 fn evaluate_expression<T>(tokens: &mut T, env: &mut Environment) -> Result<PlicType, EvalError>
 where
     T: Iterator<Item = lexer::Token>,
@@ -151,7 +159,7 @@ where
             },
             lexer::Token::ParenOpen => {
                 if let Ok(operation) = evaluate_expression(tokens, env) {
-                    // First check if we need special treatment
+                    // Read the operation, first check if we need special treatment
                     if let PlicType::Keyword = operation {
                         // lambda is a special form
                         if let Ok(PlicType::Symbol(bound_sym)) = evaluate_expression(tokens, env) {
@@ -168,11 +176,16 @@ where
                         }
                     } else {
                         // Applicative evaluation
-                        let mut operands: Vec<PlicType> = vec![];
-                        while let Ok(operand) = evaluate_expression(tokens, env) {
-                            operands.push(operand);
+                        let mut operands: VecDeque<PlicType> = VecDeque::new();
+                        loop {
+                            match evaluate_expression(tokens, env) {
+                                Ok(operand) => operands.push_back(operand),
+                                Err(err) => match err {
+                                    EvalError::Close => break,
+                                    _ => return Err(EvalError::Unexpected),
+                                },
+                            }
                         }
-                        operands.reverse();
                         // TODO: add error if finishes with anything else than Close
 
                         apply(operation, operands)
@@ -191,7 +204,7 @@ where
 
 #[cfg(test)]
 mod tests {
-    use lexer;
+    use crate::lexer;
 
     #[test]
     fn one_builtin() {
@@ -280,7 +293,6 @@ mod tests {
 
     #[test]
     fn copy() {
-        let mut env = super::Environment::new();
         let tokens = vec![
             lexer::Token::ParenOpen,
             lexer::Token::Number(1),
@@ -300,7 +312,6 @@ mod tests {
 
     #[test]
     fn copy2() {
-        let mut env = super::Environment::new();
         let tokens = vec![
             lexer::Token::ParenOpen,
             lexer::Token::Number(1),
@@ -323,7 +334,6 @@ mod tests {
 
     #[test]
     fn copy3() {
-        let mut env = super::Environment::new();
         let tokens = vec![
             lexer::Token::ParenOpen,
             lexer::Token::Number(1),
