@@ -136,4 +136,15 @@ mod tests {
         assert!(matches!(tokens.next(), Some(super::Token::ParenClose)));
         assert!(matches!(tokens.next(), None));
     }
+
+    #[test]
+    fn peek_at_a_word_before_consuming_it() {
+        let mut tokens = super::tokens("define 42").peekable();
+
+        assert!(matches!(tokens.peek(), Some(super::Token::Word(word)) if word == "define"));
+        assert!(matches!(tokens.peek(), Some(super::Token::Word(word)) if word == "define"));
+        assert!(matches!(tokens.next(), Some(super::Token::Word(word)) if word == "define"));
+        assert!(matches!(tokens.next(), Some(super::Token::Number(42))));
+        assert!(tokens.peek().is_none());
+    }
 }

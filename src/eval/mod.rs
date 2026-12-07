@@ -5,11 +5,12 @@ use crate::lexer;
 
 use std::collections::{HashMap, VecDeque};
 use std::fmt;
+use std::iter::Peekable;
 
 type HeapIndex = usize;
 
 /// A plic expression
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub enum PlicType {
     /// Integer (atom)
     Integer(usize),
@@ -20,12 +21,14 @@ pub enum PlicType {
     /// A symbol (atom)
     Symbol(String),
     /// A pair, maybe used as the head of a list
-    Pair(HeapIndex, HeapIndex),
+    Pair(Box<PlicType>, Box<PlicType>),
     Lambda {
         bound_var: String,
         expression: String,
     },
     Keyword,
+    /// An end of list
+    Nil,
 }
 
 impl fmt::Display for PlicType {
@@ -88,7 +91,7 @@ impl Environment {
 /// Parse and evaluate the passed string
 pub fn evaluate_line(line: String) -> Result<String, String> {
     let mut global_env = Environment::new();
-    let mut tokens = lexer::tokens(&line);
+    let mut tokens = lexer::tokens(&line).peekable();
     match evaluate_expression(&mut tokens, &mut global_env) {
         Ok(r) => Ok(format!("{}", r)),
         Err(e) => Err(format!("{}", e)),
@@ -132,8 +135,70 @@ where
     }
 }
 
+/// Parse a list as a tree of pairs, no evaluation
+/// Opening '(' must be removed before calling
+fn read_list<T>(tokens: &mut Peekable<T>) -> Result<PlicType, EvalError>
+where
+    T: Iterator<Item = lexer::Token>,
+{
+    // _ = tokens.next();
+    let car = if let Some(token) = tokens.next() {
+        println!("read_list - Token: {:?}", token);
+        match token {
+            lexer::Token::ParenClose => PlicType::Nil,
+            lexer::Token::Number(n) => PlicType::Integer(n),
+            lexer::Token::Word(w) => PlicType::Symbol(w),
+            lexer::Token::ParenOpen => {
+                if let Ok(cdr) = read_list(tokens) {
+                    cdr
+                } else {
+                    return Err(EvalError::Other);
+                }
+            }
+            _ => return Err(EvalError::Other),
+        }
+    } else {
+        return Err(EvalError::Other);
+    };
+
+    println!("read_list - car: {:?}", car);
+    match car {
+        PlicType::Nil => {
+            return Ok(PlicType::Pair(
+                Box::new(PlicType::Nil),
+                Box::new(PlicType::Nil),
+            ));
+        }
+        _ => {
+            if let Some(token) = tokens.peek() {
+                println!("read_list - Token: {:?}", token);
+                let cdr = match token {
+                    lexer::Token::ParenClose => {
+                        _ = tokens.next();
+                        PlicType::Nil
+                    }
+                    _ => {
+                        if let Ok(cdr) = read_list(tokens) {
+                            cdr
+                        } else {
+                            return Err(EvalError::Other);
+                        }
+                    }
+                };
+                println!("read_list - cdr: {:?}", car);
+                return Ok(PlicType::Pair(Box::new(car), Box::new(cdr)));
+            } else {
+                return Err(EvalError::Other);
+            };
+        }
+    }
+}
+
 /// Read a stream of tokens and evaluate the expression
-fn evaluate_expression<T>(tokens: &mut T, env: &mut Environment) -> Result<PlicType, EvalError>
+fn evaluate_expression<T>(
+    tokens: &mut Peekable<T>,
+    env: &mut Environment,
+) -> Result<PlicType, EvalError>
 where
     T: Iterator<Item = lexer::Token>,
 {
@@ -147,7 +212,6 @@ where
             lexer::Token::Minus => Ok(PlicType::Operation {
                 function: builtins::minus,
             }),
-            lexer::Token::Lambda => Ok(PlicType::Keyword),
             lexer::Token::Word(w) => match w {
                 _ => match env.bindings.get(&w) {
                     Some(ref value) => {
@@ -158,40 +222,63 @@ where
                 },
             },
             lexer::Token::ParenOpen => {
-                if let Ok(operation) = evaluate_expression(tokens, env) {
-                    // Read the operation, first check if we need special treatment
-                    if let PlicType::Keyword = operation {
-                        // lambda is a special form
-                        if let Ok(PlicType::Symbol(bound_sym)) = evaluate_expression(tokens, env) {
-                            if let Ok(s) = copy_expression(tokens, "".to_string()) {
-                                Ok(PlicType::Lambda {
-                                    bound_var: bound_sym,
-                                    expression: s,
-                                })
+                // A sub-expression
+                // First check the first token for special form
+                if let Some(first_token) = tokens.peek() {
+                    match first_token {
+                        lexer::Token::Lambda => {
+                            println!(" ParenOpen: lambda");
+                            _ = tokens.next();
+                            if let Some(lexer::Token::ParenOpen) = tokens.next() {
+                                if let Ok(list) = read_list(tokens) {
+                                    println!("List: {:?}", list);
+                                }
+                            }
+                            Err(EvalError::Other)
+                        }
+                        lexer::Token::ParenClose => Err(EvalError::Other),
+                        _ => {
+                            // It is a normal function application
+                            if let Ok(operation) = evaluate_expression(tokens, env) {
+                                if let PlicType::Keyword = operation {
+                                    // lambda is a special form
+                                    if let Ok(PlicType::Symbol(bound_sym)) =
+                                        evaluate_expression(tokens, env)
+                                    {
+                                        if let Ok(s) = copy_expression(tokens, "".to_string()) {
+                                            Ok(PlicType::Lambda {
+                                                bound_var: bound_sym,
+                                                expression: s,
+                                            })
+                                        } else {
+                                            Err(EvalError::Other)
+                                        }
+                                    } else {
+                                        Err(EvalError::Other)
+                                    }
+                                } else {
+                                    // Applicative evaluation
+                                    let mut operands: VecDeque<PlicType> = VecDeque::new();
+                                    loop {
+                                        match evaluate_expression(tokens, env) {
+                                            Ok(operand) => operands.push_back(operand),
+                                            Err(err) => match err {
+                                                EvalError::Close => break,
+                                                _ => return Err(EvalError::Unexpected),
+                                            },
+                                        }
+                                    }
+                                    // TODO: add error if finishes with anything else than Close
+
+                                    apply(operation, operands)
+                                }
                             } else {
                                 Err(EvalError::Other)
                             }
-                        } else {
-                            Err(EvalError::Other)
                         }
-                    } else {
-                        // Applicative evaluation
-                        let mut operands: VecDeque<PlicType> = VecDeque::new();
-                        loop {
-                            match evaluate_expression(tokens, env) {
-                                Ok(operand) => operands.push_back(operand),
-                                Err(err) => match err {
-                                    EvalError::Close => break,
-                                    _ => return Err(EvalError::Unexpected),
-                                },
-                            }
-                        }
-                        // TODO: add error if finishes with anything else than Close
-
-                        apply(operation, operands)
                     }
                 } else {
-                    Err(EvalError::Other)
+                    Err(EvalError::Other) // Nothing after parenthese
                 }
             }
             lexer::Token::ParenClose => Err(EvalError::Close),
@@ -218,7 +305,7 @@ mod tests {
         ];
 
         assert!(matches!(
-            super::evaluate_expression(&mut tokens.into_iter(), &mut env),
+            super::evaluate_expression(&mut tokens.into_iter().peekable(), &mut env),
             Ok(super::PlicType::Integer(3))
         ));
     }
@@ -246,7 +333,7 @@ mod tests {
         ];
 
         assert!(matches!(
-            super::evaluate_expression(&mut tokens.into_iter(), &mut env),
+            super::evaluate_expression(&mut tokens.into_iter().peekable(), &mut env),
             Ok(super::PlicType::Integer(33))
         ));
     }
@@ -262,7 +349,7 @@ mod tests {
             lexer::Token::ParenClose,
         ];
 
-        match super::evaluate_expression(&mut tokens.into_iter(), &mut env) {
+        match super::evaluate_expression(&mut tokens.into_iter().peekable(), &mut env) {
             Ok(super::PlicType::Lambda {
                 bound_var: ref b,
                 expression: ref e,
@@ -286,7 +373,7 @@ mod tests {
         ];
 
         assert!(matches!(
-            super::evaluate_expression(&mut tokens.into_iter(), &mut env),
+            super::evaluate_expression(&mut tokens.into_iter().peekable(), &mut env),
             Err(super::EvalError::NonApplicable)
         ));
     }
